@@ -1,4 +1,4 @@
-name: jusnity-lab-d59-main
+name: jusnity-lab-d59-solution
 
 services:
   db:
@@ -9,30 +9,55 @@ services:
       POSTGRES_PASSWORD: demo_pg_root_pass_change_me
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
-    # 設定の不備：データベースのポートがホスト側に直接公開されている
-    ports:
-      - "127.0.0.1:${LAB_DB_PORT:-21181}:5432"
+    # 修正：DB ポートはホストに公開せず、内部ネットワーク限定にする
+    networks:
+      - backend
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d lab_store"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lab_store"]
       interval: 2s
       timeout: 3s
       retries: 15
 
-  # 設定の不備：ブログ記事掲載用アプリとショップを1つのコンテナ（同じ環境）で動かし、
-  # システム管理用の資格情報（スーパーユーザーの DB 接続・共有の管理キー）を環境全体に渡している
-  app:
+  # 修正：ブログは独立したサービス（別コンテナ・フロント側ネットワークのみ）。
+  # DB 資格情報も管理キーも与えず、DB へも到達できない（環境の分離）
+  blog:
     build: ./app
-    env_file:
-      - ./app/config/system_admin.env
+    command: ["uvicorn", "lab_blog:app", "--host", "0.0.0.0", "--port", "8001"]
+    expose:
+      - "8001"
+    networks:
+      - frontend
+
+  # 修正：ショップは最小権限ロール lab_app で DB に接続。認証情報は設定ファイルではなく
+  # このサービスの environment にだけ渡す（ブログからは読めない）
+  shop:
+    build: ./app
+    command: ["uvicorn", "lab_shop:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      DATABASE_URL: postgresql://lab_app:demo_app_pass_v1@db:5432/lab_store
+      LAB_ADMIN_API_KEY: demo-admin-key-v1-shared
     depends_on:
       db:
         condition: service_healthy
+    expose:
+      - "8002"
+    networks:
+      - frontend
+      - backend
 
   gateway:
     image: nginx:1.27-alpine
     volumes:
       - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
-      - app
+      - blog
+      - shop
     ports:
       - "127.0.0.1:${LAB_PORT:-21180}:8080"
+    networks:
+      - frontend
+
+networks:
+  frontend:
+  backend:
+    internal: true

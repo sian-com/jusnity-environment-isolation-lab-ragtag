@@ -14,7 +14,7 @@ def _die(msg: str) -> "NoReturn":  # type: ignore[name-defined]
     sys.exit(1)
 
 
-def cmd_ready(service_id: str) -> int:
+def cmd_ready(service_id: str, variant: str = "") -> int:
     lines = [ln for ln in sys.stdin.read().splitlines() if ln.strip()]
     if len(lines) < 2:
         return 1
@@ -28,6 +28,8 @@ def cmd_ready(service_id: str) -> int:
         and shop.get("customers_seeded") == 4
         and blog.get("service") == service_id and blog.get("component") == "blog"
     )
+    if variant:
+        ok = ok and shop.get("variant") == variant and blog.get("variant") == variant
     return 0 if ok else 1
 
 
@@ -71,6 +73,43 @@ def cmd_tcp_open(host: str, port: str) -> int:
         return 1
 
 
+def cmd_assert_no_secret(path: str) -> int:
+    # 本文に管理キーや内部秘密らしき文字列が含まれていないことを確認する
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            body = fh.read()
+    except OSError as exc:
+        _die(f"could not read {path}: {exc}")
+    for marker in ("LAB_ADMIN_API_KEY", "demo-admin-key", "demo_sysadmin_pass", "DATABASE_URL", "def blog_theme"):
+        if marker in body:
+            _die(f"response leaked forbidden marker '{marker}'")
+    return 0
+
+
+def cmd_assert_no_host_ports(ports_json: str) -> int:
+    # docker inspect の .NetworkSettings.Ports を受け取り、ホスト公開が無いことを確認する
+    try:
+        ports = json.loads(ports_json) if ports_json else {}
+    except Exception as exc:
+        _die(f"could not parse ports json: {exc}")
+    for binding in (ports or {}).values():
+        if binding:
+            _die(f"unexpected published host port: {binding}")
+    return 0
+
+
+def cmd_assert_css(path: str) -> int:
+    # 正常なテーマが配信されていること（正の対照）
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            body = fh.read()
+    except OSError as exc:
+        _die(f"could not read {path}: {exc}")
+    if "jusnity-env-lab-theme" not in body:
+        _die("expected the normal theme (default.css) marker in the response")
+    return 0
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         _die("usage: _lib.py <subcommand> [args...]")
@@ -81,6 +120,9 @@ def main() -> int:
         "env_value": cmd_env_value,
         "check_customers": cmd_check_customers,
         "tcp_open": cmd_tcp_open,
+        "assert_no_secret": cmd_assert_no_secret,
+        "assert_css": cmd_assert_css,
+        "assert_no_host_ports": cmd_assert_no_host_ports,
     }
     if sub not in table:
         _die(f"unknown subcommand {sub!r}")

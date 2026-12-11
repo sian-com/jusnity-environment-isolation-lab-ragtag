@@ -1,13 +1,19 @@
-"""教材用のブログ記事掲載用アプリ（架空。実在の製品・サービスを模したものではありません）。"""
+"""教材用のブログ記事掲載用アプリ（修正版）。
+
+修正点（環境分離・コード層）：
+- テーマファイル名を許可リスト相当の厳密な検査にし、ディレクトリ外（`..`・絶対パス・
+  区切り文字入り）の読み出しを拒否する。
+- この solution では、ブログはショップとは別のサービス（別コンテナ・別ネットワーク）で動き、
+  システム管理用の認証情報やDBへは一切アクセスできない（compose 側で分離）。
+"""
 import html
-import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
 SERVICE_ID = "jusnity-env-isolation-lab"
-THEME_DIR = Path(__file__).resolve().parent / "blog_themes"
+THEME_DIR = (Path(__file__).resolve().parent / "blog_themes").resolve()
 
 app = FastAPI(title="Demo Store Blog", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -23,7 +29,7 @@ def ready():
         "status": "ok",
         "service": SERVICE_ID,
         "component": "blog",
-        "variant": "vulnerable-main",
+        "variant": "hardened-solution",
         "posts": len(POSTS),
     }
 
@@ -42,15 +48,19 @@ def blog_index():
     return HTMLResponse(content=body)
 
 
+def _resolve_theme(file: str) -> Path:
+    # 区切り文字や親ディレクトリ参照を一切許さず、純粋なファイル名のみ受け付ける
+    if not file or "/" in file or "\\" in file or "\x00" in file or file in (".", ".."):
+        raise HTTPException(status_code=404, detail="theme_not_found")
+    candidate = (THEME_DIR / file).resolve()
+    # 正規化後もテーマディレクトリ直下に収まっていることを確認する
+    if candidate.parent != THEME_DIR or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="theme_not_found")
+    return candidate
+
+
 @app.get("/blog/theme")
 def blog_theme(file: str = Query(...)):
-    # 教材用に置いた脆弱性（実際の事案で悪用された脆弱性の種類は公表されていません）：
-    # 指定されたテーマファイル名を検査せずにディレクトリと結合して読むため、
-    # "../" や絶対パスを渡すと、このアプリが動いている環境の任意のファイルが読めてしまう。
-    path = os.path.join(str(THEME_DIR), file)
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            data = fh.read()
-    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
-        raise HTTPException(status_code=404, detail="theme_not_found")
+    path = _resolve_theme(file)
+    data = path.read_text(encoding="utf-8", errors="replace")
     return PlainTextResponse(content=data, media_type="text/css")

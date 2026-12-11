@@ -1,8 +1,11 @@
--- 教材用の架空データベース初期化スクリプト（実在の人物・企業・カード番号・認証情報は一切含まない）
+-- 教材用の架空データベース初期化スクリプト（修正版。実在の人物・企業・カード番号・認証情報は含まない）
 
--- 設定の不備：アプリが使う「システム管理用」ロールがスーパーユーザーで、
--- その資格情報がショップとブログが同居する環境の設定ファイルに平文で置かれている
-CREATE ROLE lab_sysadmin WITH SUPERUSER LOGIN PASSWORD 'demo_sysadmin_pass_v1';
+-- 最小権限のアプリ接続ロール（SUPERUSER ではない）。旧構成の lab_sysadmin（SUPERUSER）は作らない
+CREATE ROLE lab_app WITH LOGIN PASSWORD 'demo_app_pass_v1';
+
+-- PUBLIC への既定権限を絞る
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO lab_app;
 
 CREATE TABLE lab_products (
     product_code TEXT PRIMARY KEY,
@@ -15,7 +18,6 @@ INSERT INTO lab_products (product_code, title, price_yen) VALUES
     ('PR-2002', 'サンプル レザースニーカー（架空）', 9800),
     ('PR-2003', 'サンプル キャンバストート（架空）', 3200);
 
--- 会員情報（架空）。カード番号は先頭6桁と末尾2桁だけを残して間を伏せた形でのみ保存している
 CREATE TABLE lab_customers (
     customer_code TEXT PRIMARY KEY,
     full_name TEXT NOT NULL,
@@ -32,7 +34,7 @@ INSERT INTO lab_customers (customer_code, full_name, postal_address, phone, emai
     ('CU-3003', '鈴木 一郎', '東京都サンプル区架空町3-3-3', '090-0000-0013', 'ichiro.suzuki@example.invalid', '1985-12-03', '000000********03'),
     ('CU-3004', '伊藤 美咲', '東京都サンプル区架空町4-4-4', '090-0000-0014', 'misaki.ito@example.invalid', '1998-02-27', '000000********04');
 
--- 内部の秘密情報（架空）。本来アプリの接続ロールから読めてはいけない表
+-- 内部の秘密情報（架空）。アプリ接続ロール lab_app には一切権限を与えない
 CREATE TABLE lab_admin_secrets (
     secret_key TEXT PRIMARY KEY,
     secret_value TEXT NOT NULL
@@ -42,7 +44,6 @@ INSERT INTO lab_admin_secrets (secret_key, secret_value) VALUES
     ('payment_gateway_token', 'demo-pgw-token-not-real-v1'),
     ('backup_encryption_key', 'demo-backup-key-not-real-v1');
 
--- 管理操作の記録と、異常の通知のための表（main では用意されているだけで、アプリから使われていない）
 CREATE TABLE lab_admin_audit (
     audit_id BIGSERIAL PRIMARY KEY,
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -61,3 +62,15 @@ CREATE TABLE lab_security_alerts (
     summary TEXT NOT NULL,
     notified_to TEXT
 );
+
+-- 最小権限の付与（列・操作の単位）：
+--  - 商品：参照のみ
+--  - 会員：参照のみ（DELETE/UPDATE は与えない）
+--  - 監査・検知：追記（INSERT）のみ。改ざん（UPDATE/DELETE）や既存行の参照は与えない
+--  - 内部秘密表 lab_admin_secrets：一切の権限を与えない
+GRANT SELECT ON lab_products TO lab_app;
+GRANT SELECT ON lab_customers TO lab_app;
+GRANT INSERT ON lab_admin_audit TO lab_app;
+GRANT INSERT ON lab_security_alerts TO lab_app;
+GRANT USAGE ON SEQUENCE lab_admin_audit_audit_id_seq TO lab_app;
+GRANT USAGE ON SEQUENCE lab_security_alerts_alert_id_seq TO lab_app;
