@@ -74,13 +74,22 @@ def cmd_tcp_open(host: str, port: str) -> int:
 
 
 def cmd_assert_no_secret(path: str) -> int:
-    # 本文に管理キーや内部秘密らしき文字列が含まれていないことを確認する
+    # 本文に管理キーや内部秘密・OS秘密情報らしき文字列が含まれていないことを確認する
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             body = fh.read()
     except OSError as exc:
         _die(f"could not read {path}: {exc}")
-    for marker in ("LAB_ADMIN_API_KEY", "demo-admin-key", "demo_sysadmin_pass", "DATABASE_URL", "def blog_theme"):
+    for marker in (
+        "LAB_ADMIN_API_KEY",
+        "demo-admin-key",
+        "demo_sysadmin_pass",
+        "demo_app_pass",
+        "DATABASE_URL",
+        "def blog_theme",
+        "export_customers",
+        "root:x:0:0",
+    ):
         if marker in body:
             _die(f"response leaked forbidden marker '{marker}'")
     return 0
@@ -95,6 +104,26 @@ def cmd_assert_no_host_ports(ports_json: str) -> int:
     for binding in (ports or {}).values():
         if binding:
             _die(f"unexpected published host port: {binding}")
+    return 0
+
+
+def cmd_assert_localhost_ports(ports_json: str) -> int:
+    # gateway の公開ポートバインディングが 127.0.0.1 に限定されていることを確認する
+    try:
+        ports = json.loads(ports_json) if ports_json else {}
+    except Exception as exc:
+        _die(f"could not parse ports json: {exc}")
+    found = 0
+    for bindings in (ports or {}).values():
+        if not bindings:
+            continue
+        for item in bindings:
+            found += 1
+            host_ip = item.get("HostIp", "")
+            if host_ip != "127.0.0.1":
+                _die(f"gateway port bound to non-localhost HostIp={host_ip!r}: {item}")
+    if found == 0:
+        _die("gateway has no published port")
     return 0
 
 
@@ -123,6 +152,7 @@ def main() -> int:
         "assert_no_secret": cmd_assert_no_secret,
         "assert_css": cmd_assert_css,
         "assert_no_host_ports": cmd_assert_no_host_ports,
+        "assert_localhost_ports": cmd_assert_localhost_ports,
     }
     if sub not in table:
         _die(f"unknown subcommand {sub!r}")

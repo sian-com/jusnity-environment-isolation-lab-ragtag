@@ -6,7 +6,8 @@ services:
     environment:
       POSTGRES_DB: lab_store
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: demo_pg_root_pass_change_me
+      # 修正：旧環境で使われたパスワードを更新（ローテーション）
+      POSTGRES_PASSWORD: demo_pg_root_pass_v2_rotated
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
     # 修正：DB ポートはホストに公開せず、内部ネットワーク限定にする
@@ -18,31 +19,47 @@ services:
       timeout: 3s
       retries: 15
 
-  # 修正：ブログは独立したサービス（別コンテナ・フロント側ネットワークのみ）。
-  # DB 資格情報も管理キーも与えず、DB へも到達できない（環境の分離）
+  # 修正：ブログは独立したイメージ・コンテナ・非rootユーザー・専用内部ネットワークで分離。
+  # DB 資格情報も管理キーもショップのコードも持たず、DB・ショップ・外部のいずれにも到達できない
   blog:
-    build: ./app
-    command: ["uvicorn", "lab_blog:app", "--host", "0.0.0.0", "--port", "8001"]
+    build:
+      context: ./app
+      target: blog
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     expose:
       - "8001"
     networks:
-      - frontend
+      - blog_net
 
-  # 修正：ショップは最小権限ロール lab_app で DB に接続。認証情報は設定ファイルではなく
-  # このサービスの environment にだけ渡す（ブログからは読めない）
+  # 修正：ショップは独立したイメージ・非rootユーザーで動き、最小権限ロール lab_app で DB に接続。
+  # 漏洩した管理キーはローテーションし、このサービスの environment にだけ渡す（ブログからは読めない）
   shop:
-    build: ./app
-    command: ["uvicorn", "lab_shop:app", "--host", "0.0.0.0", "--port", "8002"]
+    build:
+      context: ./app
+      target: shop
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
-      DATABASE_URL: postgresql://lab_app:demo_app_pass_v1@db:5432/lab_store
-      LAB_ADMIN_API_KEY: demo-admin-key-v1-shared
+      DATABASE_URL: postgresql://lab_app:demo_app_pass_v2_rotated@db:5432/lab_store
+      LAB_ADMIN_API_KEY: demo-admin-key-v2-rotated
     depends_on:
       db:
         condition: service_healthy
     expose:
       - "8002"
     networks:
-      - frontend
+      - shop_net
       - backend
 
   gateway:
@@ -55,9 +72,15 @@ services:
     ports:
       - "127.0.0.1:${LAB_PORT:-21180}:8080"
     networks:
-      - frontend
+      - edge
+      - blog_net
+      - shop_net
 
 networks:
-  frontend:
+  edge:
+  blog_net:
+    internal: true
+  shop_net:
+    internal: true
   backend:
     internal: true

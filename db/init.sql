@@ -1,7 +1,7 @@
 -- 教材用の架空データベース初期化スクリプト（修正版。実在の人物・企業・カード番号・認証情報は含まない）
 
--- 最小権限のアプリ接続ロール（SUPERUSER ではない）。旧構成の lab_sysadmin（SUPERUSER）は作らない
-CREATE ROLE lab_app WITH LOGIN PASSWORD 'demo_app_pass_v1';
+-- 最小権限のアプリ接続ロール（SUPERUSER ではない）。旧構成の lab_sysadmin（SUPERUSER）は作らず、パスワードも更新
+CREATE ROLE lab_app WITH LOGIN PASSWORD 'demo_app_pass_v2_rotated';
 
 -- PUBLIC への既定権限を絞る
 REVOKE ALL ON SCHEMA public FROM PUBLIC;

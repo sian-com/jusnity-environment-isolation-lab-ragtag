@@ -4,7 +4,7 @@
 標準入力経由で実行する（イメージには同梱しない）：
     docker compose exec -T shop python3 - expect-least-priv < scripts/db_probe.py
 
-- report           : 権限の実測結果を JSON で標準出力に出す（採点器が解析）
+- report            : 権限の実測結果を JSON で標準出力に出す（採点器が解析）
 - expect-least-priv : 非スーパーユーザーかつ秘密表参照/会員DELETE/監査改ざんが
                       すべて SQLSTATE 42501 で拒否されれば終了コード0、そうでなければ1
 """
@@ -21,9 +21,26 @@ DENY_CHECKS = [
 ]
 
 
+def _connect():
+    dsn = os.environ.get("DATABASE_URL")
+    if dsn:
+        return psycopg.connect(dsn, autocommit=True)
+    # DATABASE_URL が無く PG* 環境変数や Docker Secrets を使う構成へのフォールバック
+    try:
+        sys.path.insert(0, "/app")
+        import lab_shop  # type: ignore[import-not-found]
+        if hasattr(lab_shop, "get_conn"):
+            conn = lab_shop.get_conn()
+            conn.autocommit = True
+            return conn
+    except Exception:
+        pass
+    return psycopg.connect(autocommit=True)
+
+
 def probe() -> dict:
     out = {"is_super": None, "checks": {}}
-    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+    with _connect() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT usesuper FROM pg_user WHERE usename = current_user")
             out["is_super"] = cur.fetchone()[0]
